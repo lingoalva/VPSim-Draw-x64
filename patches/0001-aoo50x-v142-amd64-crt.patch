@@ -1,0 +1,61 @@
+diff --git a/main/configure.ac b/main/configure.ac
+index 27955dd0..3cbc238b 100644
+--- a/main/configure.ac
++++ b/main/configure.ac
+@@ -6629,7 +6629,13 @@ dnl ===================================================================
+ dnl Windows builds - use oowintool to copy CRT dlls and manifest
+ dnl ===================================================================
+ if test "$_os" = "WINNT" -a "$WITH_MINGWIN" != "yes"; then
+-       if $OOWINTOOL --msvc-copy-dlls ./external/msvcp ; then
++       if test "$BUILD_WIN64" = "TRUE" -a "$VCTOOLSET" = "v142"; then
++          dnl Stage the matching modern CRT for local verification. The installer
++          dnl already carries the x64 redistributable via WITH_VC_REDIST.
++          msvc_redist="$with_cl_home/../../../Redist/MSVC/$vctoolset_ver/x64/Microsoft.VC142.CRT"
++          $OOWINTOOL --msvc-copy-amd64-crt "$msvc_redist" ./external/msvcp140 ||
++             AC_MSG_ERROR([oowintool failed to copy the MSVC v142 AMD64 CRT])
++       elif $OOWINTOOL --msvc-copy-dlls ./external/msvcp ; then
+           :
+        else
+           AC_MSG_ERROR([oowintool failed to copy CRT])
+diff --git a/main/oowintool b/main/oowintool
+index d835ea2e..bc1f9c81 100755
+--- a/main/oowintool
++++ b/main/oowintool
+@@ -361,6 +361,26 @@ sub msvc_copy_dlls($)
+     }
+ }
+ 
++sub msvc_copy_amd64_crt($$)
++{
++    my ($src, $dest) = @_;
++    my @dlls = qw(msvcp140.dll vcruntime140.dll vcruntime140_1.dll);
++    foreach my $dll (@dlls) {
++        my $path = "$src/$dll";
++        open(my $fh, '<:raw', $path) or die "Cannot read $path: $!\n";
++        my ($dos, $pe);
++        read($fh, $dos, 64) == 64 && substr($dos, 0, 2) eq 'MZ'
++            && seek($fh, unpack('V', substr($dos, 60, 4)), 0)
++            && read($fh, $pe, 6) == 6 && $pe eq pack('a4v', "PE\0\0", 0x8664)
++            or die "Not an AMD64 PE DLL: $path\n";
++        close($fh) or die "Cannot close $path: $!\n";
++    }
++    -d $dest || mkdir($dest) || die "Cannot create $dest: $!\n";
++    foreach my $dll (@dlls) {
++        copy_dll($src, $dll, $dest);
++    }
++}
++
+ if (!@ARGV) {
+     print_syntax();
+     exit 1;
+@@ -389,6 +409,10 @@ while (@commands) {
+ 	my $dest = shift @commands;
+ 	defined $dest || die "copy-dlls requires a destination directory";
+ 	msvc_copy_dlls( $dest );
++    } elsif ($opt eq '--msvc-copy-amd64-crt') {
++        my ($src, $dest) = splice(@commands, 0, 2);
++        defined $src && defined $dest || die "--msvc-copy-amd64-crt requires source and destination\n";
++        msvc_copy_amd64_crt($src, $dest);
+     } elsif ($opt eq '--msvs-productdir') {
+ 	print_msvs_productdir();
+     } elsif ($opt eq '--msvc-productdir') {
